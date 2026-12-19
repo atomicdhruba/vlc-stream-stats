@@ -1,0 +1,75 @@
+name: Build VLC Plugin (Win64)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VLC_VERSION: "3.0.23"
+
+jobs:
+  build-win64:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 p7zip-full curl make zip
+
+      - name: Fetch official VLC Win64 SDK
+        run: |
+          mkdir -p /tmp/vlc-sdk
+          curl -sSL --fail -o "/tmp/vlc-sdk/vlc-${VLC_VERSION}-win64.7z" \
+            "https://download.videolan.org/pub/videolan/vlc/${VLC_VERSION}/win64/vlc-${VLC_VERSION}-win64.7z"
+          7z x -y "/tmp/vlc-sdk/vlc-${VLC_VERSION}-win64.7z" "vlc-${VLC_VERSION}/sdk/*" -o/tmp/vlc-sdk >/dev/null
+          test -f "/tmp/vlc-sdk/vlc-${VLC_VERSION}/sdk/lib/libvlccore.lib"
+
+      - name: Build libstream_stats_plugin.dll
+        run: |
+          make SDK="/tmp/vlc-sdk/vlc-${VLC_VERSION}/sdk" clean all
+
+      - name: Verify PE imports and entry symbol
+        run: |
+          echo "=== Imports & Exports ==="
+          x86_64-w64-mingw32-objdump -p libstream_stats_plugin.dll | grep -E "DLL Name:|vlc_entry"
+          IMPORTS=$(x86_64-w64-mingw32-objdump -p libstream_stats_plugin.dll | awk '/DLL Name:/{print $3}' | sort | tr '\n' ' ')
+          echo "Detected DLL imports: ${IMPORTS}"
+          x86_64-w64-mingw32-objdump -p libstream_stats_plugin.dll | grep -q "vlc_entry__3_0_0f"
+          for bad in libgcc libwinpthread libstdc++; do
+            if echo "${IMPORTS}" | grep -qi "${bad}"; then
+              echo "Unexpected runtime dependency: ${bad}"
+              exit 1
+            fi
+          done
+
+      - name: Package release archive & checksums
+        run: |
+          TAG="${GITHUB_REF_NAME:-dev}"
+          PKG="vlc-stream-stats-${TAG}-win64-vlc${VLC_VERSION}.zip"
+          zip -9 -j "${PKG}" \
+            libstream_stats_plugin.dll \
+            install.bat install.ps1 \
+            uninstall.bat uninstall.ps1 \
+            README.md LICENSE
+          sha256sum libstream_stats_plugin.dll "${PKG}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vlc-stream-stats-win64-vlc3.0.23
+          path: |
+            libstream_stats_plugin.dll
+            vlc-stream-stats-*-win64-*.zip
+            SHA256SUMS.txt

@@ -1,0 +1,21 @@
+# Compiled binaries and release artifacts (distributed via GitHub Releases)
+*.dll
+*.o
+*.a
+*.lib
+*.def
+*.zip
+*.7z
+SHA256SUMS.txt
+
+# Local VLC SDK cache
+sdk/
+vlc-*-win64*
+
+# Logs, backups, and OS clutter
+*.log
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db
+Desktop.ini
