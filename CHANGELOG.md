@@ -2,6 +2,16 @@
 
 All notable changes to **VLC Stream Stats** are documented in this file.
 
+## [1.0.1] - 2026-12-19
+
+### Fixed
+- **Glass card UI overhaul:** Replaced VLC's per-line `STYLE_BACKGROUND` text boxes (which stripped trailing spaces and left jagged edges and inter-line gaps on bright videos) with a true anti-aliased `VLC_CODEC_YUVA` rounded card featuring a 1px slate border, subtle status-colored top accent bar, uniform padding, and transparent multi-color `Consolas` text layered on top.
+- Fixed pixel-exact positioning across all four corners (`Top-Left`, `Top-Right`, `Bottom-Right`, `Bottom-Left`) and video resolutions (720p, 1080p, 4K).
+
+### Changed
+- Switched default corner and mode shortcuts from `Ctrl+Alt+P` / `Ctrl+Alt+M` to **`Ctrl+F3`** (cycle corner) and **`Shift+F3`** (Full / Compact mode) so every shortcut avoids Windows Qt5 `Ctrl+Alt+<letter>` / AltGr issues.
+- Updated `install.ps1` / `uninstall.ps1` to also unbind and restore `key-set-bookmark3=Ctrl+F3` cleanly and explicitly configure all three `F3`-family shortcuts in `vlcrc`.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

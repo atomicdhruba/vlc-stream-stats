@@ -56,6 +56,9 @@ if (Test-Path $vlcrc) {
         elseif ($lines[$i] -match '^key-play-bookmark3=$') {
             $lines[$i] = "#key-play-bookmark3=F3"
         }
+        elseif ($lines[$i] -match '^key-set-bookmark3=$') {
+            $lines[$i] = "#key-set-bookmark3=Ctrl+F3"
+        }
     }
     [System.IO.File]::WriteAllLines($vlcrc, $lines, $utf8NoBom)
     Write-Host "[OK] Disabled stream_stats and restored F3 bookmark default in $vlcrc" -ForegroundColor Green

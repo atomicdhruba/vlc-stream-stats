@@ -26,10 +26,10 @@ A lightweight native **C `sub source` plugin** (`libstream_stats_plugin.dll`, ~5
   Audio    AAC · 48 kHz · 2ch · 0 lost
   Source   stream.example.com · 01:23/10:00
   ────────────────────────────────────────────────
-  F3 Hide · Ctrl+Alt+P Pos · Ctrl+Alt+M Mode
+  F3 Hide · Ctrl+F3 Pos · Shift+F3 Mode
 ```
 
-**Compact Bar Mode (`Ctrl+Alt+M`):**
+**Compact Bar Mode (`Shift+F3`):**
 
 ```text
   ● PLAY  12.48 Mbps  ▁▂▃▄▆▇█▆▅▆▇██▆▅▄▃▂▃  1920x1080@30  0 lost
@@ -48,21 +48,21 @@ A lightweight native **C `sub source` plugin** (`libstream_stats_plugin.dll`, ~5
 | Shortcut | Action |
 | :--- | :--- |
 | `F3` *(backup: `Ctrl+Alt+D`)* | Toggle overlay **ON / OFF** |
-| `Ctrl+Alt+P` | Cycle corner (`Top-Left` → `Top-Right` → `Bottom-Right` → `Bottom-Left`) |
-| `Ctrl+Alt+M` | Toggle **Full Card** / **Compact Bar** mode |
+| `Ctrl+F3` | Cycle corner (`Top-Left` → `Top-Right` → `Bottom-Right` → `Bottom-Left`) |
+| `Shift+F3` | Toggle **Full Card** / **Compact Bar** mode |
 
-> **Why `F3`?** On Windows Qt5 (VLC 3.0), `Ctrl+Alt+<letter>` combinations can be swallowed or altered by AltGr/control-char handling on some keyboard layouts. `F3` works reliably everywhere; the installer unbinds VLC's default `key-play-bookmark3=F3` so there is no conflict, and `uninstall.bat` restores it.
+> **Why `F3` / `Ctrl+F3` / `Shift+F3`?** On Windows Qt5 (VLC 3.0), `Ctrl+Alt+<letter>` combinations (like `Ctrl+Alt+D` / `Ctrl+Alt+M`) can be swallowed or mangled into ASCII control chars or AltGr sequences on some keyboard layouts. Function-key shortcuts work reliably everywhere; the installer unbinds VLC's default `key-play-bookmark3=F3` and `key-set-bookmark3=Ctrl+F3` so there are no conflicts, and `uninstall.bat` restores both.
 
 ## Installation
 
-1. Download **`vlc-stream-stats-v1.0.0-win64-vlc3.0.23.zip`** from the [Releases](https://github.com/atomicdhruba/vlc-stream-stats/releases) page (verify against `SHA256SUMS.txt` if desired) and extract it to a folder.
+1. Download **`vlc-stream-stats-v1.0.1-win64-vlc3.0.23.zip`** from the [Releases](https://github.com/atomicdhruba/vlc-stream-stats/releases) page (verify against `SHA256SUMS.txt` if desired) and extract it to a folder.
 2. **Close VLC completely.**
 3. Double-click **`install.bat`** (requests Administrator permission to install into your 64-bit VLC `plugins\spu\` directory).
    - Auto-detects 64-bit VLC from the registry (verifies PE architecture `0x8664`).
    - Copies `libstream_stats_plugin.dll` to `<VLC>\plugins\spu\`.
    - Rebuilds VLC's `plugins.dat` cache via `vlc-cache-gen.exe`.
    - Backs up `%APPDATA%\vlc\vlcrc` to `vlcrc.stream_stats.bak` and writes clean UTF-8 (no BOM).
-   - Appends `stream_stats` to `sub-source` (preserving any other overlays), unbinds `key-play-bookmark3`, and sets `stream-stats-key=F3`.
+   - Appends `stream_stats` to `sub-source` (preserving any other overlays), unbinds `key-play-bookmark3` & `key-set-bookmark3`, and sets `F3` / `Ctrl+F3` / `Shift+F3`.
 4. Open VLC normally, **play any video or stream**, and press **`F3`**.
 
 > **Note:** VLC only activates `sub source` overlays once video playback starts.
@@ -70,7 +70,7 @@ A lightweight native **C `sub source` plugin** (`libstream_stats_plugin.dll`, ~5
 ## Uninstall
 
 1. Close VLC completely.
-2. Double-click **`uninstall.bat`** — removes `libstream_stats_plugin.dll`, rebuilds `plugins.dat`, removes `stream_stats` from `sub-source`, and restores `#key-play-bookmark3=F3`.
+2. Double-click **`uninstall.bat`** — removes `libstream_stats_plugin.dll`, rebuilds `plugins.dat`, removes `stream_stats` from `sub-source`, and restores `#key-play-bookmark3=F3` and `#key-set-bookmark3=Ctrl+F3`.
 
 ## Customization
 

@@ -21,8 +21,8 @@
  *   - Playback state, elapsed/duration (or LIVE), stream scheme & host
  *   - Instant keyboard shortcuts (configurable in VLC Preferences):
  *       F3 (alt: Ctrl+Alt+D) -> Toggle overlay ON / OFF
- *       Ctrl+Alt+P           -> Cycle screen corner (TL / TR / BR / BL)
- *       Ctrl+Alt+M           -> Toggle Full / Compact mode
+ *       Ctrl+F3              -> Cycle screen corner (TL / TR / BR / BL)
+ *       Shift+F3             -> Toggle Full / Compact mode
  *****************************************************************************/
 
 #ifdef HAVE_CONFIG_H
@@ -74,8 +74,8 @@
 #define CFG_PREFIX "stream-stats-"
 
 #define KEY_TOGGLE_DEFAULT "F3"
-#define KEY_POS_DEFAULT    "Ctrl+Alt+p"
-#define KEY_MODE_DEFAULT   "Ctrl+Alt+m"
+#define KEY_POS_DEFAULT    "Ctrl+F3"
+#define KEY_MODE_DEFAULT   "Shift+F3"
 
 static const int pi_pos_values[] = { 0, 1, 2, 3 };
 static const char *const ppsz_pos_texts[] = {
@@ -163,7 +163,7 @@ vlc_module_begin()
              N_("Background color"),
              N_("Panel background color in 0xRRGGBB format."),
              false )
-    add_integer_with_range( CFG_PREFIX "bg-opacity", 242, 0, 255,
+    add_integer_with_range( CFG_PREFIX "bg-opacity", 224, 0, 255,
                             N_("Background opacity"),
                             N_("0 = fully transparent, 255 = fully opaque."),
                             false )
@@ -656,14 +656,14 @@ static void TruncateAscii( char *psz_out, size_t i_sz, const char *psz_in, size_
 #define HUD_COL_RED     0xF85149   /* error / heavy drops */
 #define HUD_COL_LABEL   0x8B949E   /* muted label */
 #define HUD_COL_MUTED   0x6E7681   /* footer / divider */
+#define HUD_COL_BORDER  0x3B4352   /* subtle card border */
 
 typedef struct hud_style_cfg_t
 {
     int     i_fg_color;
     int     i_bg_color;
     uint8_t i_bg_opacity;
-    int     i_font_size;
-    float   f_rel_size;
+    int     i_font_px;
 } hud_style_cfg_t;
 
 typedef struct hud_builder_t
@@ -671,9 +671,139 @@ typedef struct hud_builder_t
     text_segment_t *p_head;
     text_segment_t *p_tail;
     int             i_box_cols;
+    int             i_rows;
     hud_style_cfg_t cfg;
 } hud_builder_t;
 
+static void RgbToYuv( uint32_t i_rgb, uint8_t *p_y, uint8_t *p_u, uint8_t *p_v )
+{
+    int r = (int)( ( i_rgb >> 16 ) & 0xFF );
+    int g = (int)( ( i_rgb >>  8 ) & 0xFF );
+    int b = (int)(   i_rgb         & 0xFF );
+    int y = ( (  66 * r + 129 * g +  25 * b + 128 ) >> 8 ) +  16;
+    int u = ( ( -38 * r -  74 * g + 112 * b + 128 ) >> 8 ) + 128;
+    int v = ( ( 112 * r -  94 * g -  18 * b + 128 ) >> 8 ) + 128;
+    *p_y = (uint8_t)( y < 0 ? 0 : ( y > 255 ? 255 : y ) );
+    *p_u = (uint8_t)( u < 0 ? 0 : ( u > 255 ? 255 : u ) );
+    *p_v = (uint8_t)( v < 0 ? 0 : ( v > 255 ? 255 : v ) );
+}
+
+/* Render an anti-aliased rounded glass card with 1px border & top accent line. */
+static subpicture_region_t *CreateCardRegion( int i_w, int i_h, int i_radius,
+                                              uint32_t i_bg_rgb, uint8_t i_bg_alpha,
+                                              uint32_t i_border_rgb, uint8_t i_border_alpha,
+                                              uint32_t i_accent_rgb, int i_accent_h )
+{
+    if( i_w < 8 || i_h < 8 )
+        return NULL;
+
+    video_format_t fmt;
+    video_format_Init( &fmt, VLC_CODEC_YUVA );
+    fmt.i_width          = (unsigned)i_w;
+    fmt.i_height         = (unsigned)i_h;
+    fmt.i_visible_width  = (unsigned)i_w;
+    fmt.i_visible_height = (unsigned)i_h;
+    fmt.i_sar_num        = 1;
+    fmt.i_sar_den        = 1;
+
+    subpicture_region_t *p_bg = subpicture_region_New( &fmt );
+    if( !p_bg || !p_bg->p_picture )
+    {
+        if( p_bg )
+            subpicture_region_Delete( p_bg );
+        return NULL;
+    }
+
+    uint8_t bg_y, bg_u, bg_v;
+    uint8_t bd_y, bd_u, bd_v;
+    uint8_t ac_y, ac_u, ac_v;
+    RgbToYuv( i_bg_rgb, &bg_y, &bg_u, &bg_v );
+    RgbToYuv( i_border_rgb, &bd_y, &bd_u, &bd_v );
+    RgbToYuv( i_accent_rgb, &ac_y, &ac_u, &ac_v );
+
+    picture_t *p_pic = p_bg->p_picture;
+    float f_hw = (float)i_w * 0.5f;
+    float f_hh = (float)i_h * 0.5f;
+    float f_r  = (float)i_radius;
+    if( f_r > f_hh - 1.0f )
+        f_r = f_hh - 1.0f;
+    if( f_r < 2.0f )
+        f_r = 2.0f;
+
+    float f_bg_a = (float)i_bg_alpha / 255.0f;
+    float f_bd_a = (float)i_border_alpha / 255.0f;
+    float f_ac_a = ( f_bg_a > 0.85f ? 0.95f : f_bg_a + 0.1f );
+    if( f_ac_a > 1.0f )
+        f_ac_a = 1.0f;
+
+    for( int y = 0; y < i_h; y++ )
+    {
+        uint8_t *row_y = p_pic->p[0].p_pixels + y * p_pic->p[0].i_pitch;
+        uint8_t *row_u = p_pic->p[1].p_pixels + y * p_pic->p[1].i_pitch;
+        uint8_t *row_v = p_pic->p[2].p_pixels + y * p_pic->p[2].i_pitch;
+        uint8_t *row_a = p_pic->p[3].p_pixels + y * p_pic->p[3].i_pitch;
+
+        float py = fabsf( ( (float)y + 0.5f ) - f_hh ) - ( f_hh - f_r );
+        float qy = py > 0.0f ? py : 0.0f;
+
+        for( int x = 0; x < i_w; x++ )
+        {
+            float px = fabsf( ( (float)x + 0.5f ) - f_hw ) - ( f_hw - f_r );
+            float qx = px > 0.0f ? px : 0.0f;
+            float inside = fminf( fmaxf( px, py ), 0.0f );
+            float sdf = sqrtf( qx * qx + qy * qy ) + inside - f_r;
+
+            /* Outer rounded mask coverage [0..1] */
+            float cov = 0.5f - sdf;
+            if( cov <= 0.0f )
+            {
+                row_y[x] = 0; row_u[x] = 128; row_v[x] = 128; row_a[x] = 0;
+                continue;
+            }
+            if( cov > 1.0f )
+                cov = 1.0f;
+
+            /* 1px border ring near outer edge (-1.25 .. 0) */
+            float bd_mix = 0.0f;
+            if( sdf > -1.4f )
+            {
+                bd_mix = 1.0f - fabsf( sdf + 0.55f ) / 0.85f;
+                if( bd_mix < 0.0f )
+                    bd_mix = 0.0f;
+                if( bd_mix > 1.0f )
+                    bd_mix = 1.0f;
+            }
+
+            /* Subtle top accent bar clipped by rounded card mask */
+            float cy = bg_y, cu = bg_u, cv = bg_v;
+            float base_a = f_bg_a;
+            if( y < i_accent_h )
+            {
+                cy = ac_y; cu = ac_u; cv = ac_v;
+                base_a = f_ac_a;
+            }
+            else if( bd_mix > 0.0f )
+            {
+                cy = cy * ( 1.0f - bd_mix ) + (float)bd_y * bd_mix;
+                cu = cu * ( 1.0f - bd_mix ) + (float)bd_u * bd_mix;
+                cv = cv * ( 1.0f - bd_mix ) + (float)bd_v * bd_mix;
+                base_a = base_a * ( 1.0f - bd_mix ) + f_bd_a * bd_mix;
+            }
+
+            float final_a = base_a * cov;
+            row_y[x] = (uint8_t)( cy < 0.0f ? 0 : ( cy > 255.0f ? 255 : cy ) );
+            row_u[x] = (uint8_t)( cu < 0.0f ? 0 : ( cu > 255.0f ? 255 : cu ) );
+            row_v[x] = (uint8_t)( cv < 0.0f ? 0 : ( cv > 255.0f ? 255 : cv ) );
+            row_a[x] = (uint8_t)( final_a * 255.0f + 0.5f );
+        }
+    }
+
+    p_bg->i_alpha      = 255;
+    p_bg->b_noregionbg = false;
+    return p_bg;
+}
+
+/* Text segments sit transparently over the YUVA rounded glass card. */
 static void HudAppendSeg( hud_builder_t *p_b, const char *psz_text,
                           int i_color, bool b_bold )
 {
@@ -690,31 +820,20 @@ static void HudAppendSeg( hud_builder_t *p_b, const char *psz_text,
         p_style->i_features = STYLE_HAS_FONT_COLOR |
                               STYLE_HAS_FONT_ALPHA |
                               STYLE_HAS_FLAGS |
-                              STYLE_HAS_BACKGROUND_COLOR |
                               STYLE_HAS_BACKGROUND_ALPHA |
                               STYLE_HAS_OUTLINE_ALPHA |
                               STYLE_HAS_SHADOW_ALPHA |
                               STYLE_HAS_WRAP_INFO;
-        p_style->i_style_flags      = STYLE_MONOSPACED | STYLE_BACKGROUND |
-                                      ( b_bold ? STYLE_BOLD : 0 );
+        p_style->i_style_flags      = STYLE_MONOSPACED | ( b_bold ? STYLE_BOLD : 0 );
         p_style->e_wrapinfo         = STYLE_WRAP_NONE;
         p_style->psz_monofontname   = strdup( "Consolas" );
         p_style->i_font_color       = i_color & 0xFFFFFF;
         p_style->i_font_alpha       = STYLE_ALPHA_OPAQUE;
-        p_style->i_background_color = p_b->cfg.i_bg_color & 0xFFFFFF;
-        p_style->i_background_alpha = p_b->cfg.i_bg_opacity;
+        p_style->i_background_alpha = STYLE_ALPHA_TRANSPARENT;
         p_style->i_outline_alpha    = STYLE_ALPHA_TRANSPARENT;
         p_style->i_shadow_alpha     = STYLE_ALPHA_TRANSPARENT;
-        if( p_b->cfg.i_font_size > 0 )
-        {
-            p_style->i_font_size    = p_b->cfg.i_font_size;
-            p_style->f_font_relsize = 0.0f;
-        }
-        else
-        {
-            p_style->i_font_size    = 0;
-            p_style->f_font_relsize = p_b->cfg.f_rel_size;
-        }
+        p_style->i_font_size        = p_b->cfg.i_font_px;
+        p_style->f_font_relsize     = 0.0f;
         p_seg->style = p_style;
     }
 
@@ -725,58 +844,39 @@ static void HudAppendSeg( hud_builder_t *p_b, const char *psz_text,
     p_b->p_tail = p_seg;
 }
 
-static void HudPadTo( hud_builder_t *p_b, size_t i_cur_cols, bool b_newline )
+static void HudNewline( hud_builder_t *p_b )
 {
-    char sz_pad[96];
-    int i_rem = p_b->i_box_cols - (int)i_cur_cols;
-    if( i_rem < 0 )
-        i_rem = 0;
-    if( i_rem > 90 )
-        i_rem = 90;
-    memset( sz_pad, ' ', (size_t)i_rem );
-    size_t i_pos = (size_t)i_rem;
-    if( b_newline )
-        sz_pad[i_pos++] = '\n';
-    sz_pad[i_pos] = '\0';
-    HudAppendSeg( p_b, sz_pad, p_b->cfg.i_fg_color, false );
-}
-
-static void HudBlankRow( hud_builder_t *p_b, bool b_newline )
-{
-    HudPadTo( p_b, 0, b_newline );
+    HudAppendSeg( p_b, "\n", p_b->cfg.i_fg_color, false );
+    p_b->i_rows++;
 }
 
 static void HudDividerRow( hud_builder_t *p_b )
 {
     char sz_div[256];
-    int i_inner = p_b->i_box_cols - 4;
-    if( i_inner < 4 )
-        i_inner = 4;
-    if( i_inner > 60 )
-        i_inner = 60;
+    int i_inner = p_b->i_box_cols;
+    if( i_inner < 8 )
+        i_inner = 8;
+    if( i_inner > 64 )
+        i_inner = 64;
     size_t i_pos = 0;
-    sz_div[i_pos++] = ' ';
-    sz_div[i_pos++] = ' ';
     for( int i = 0; i < i_inner; i++ )
     {
         memcpy( sz_div + i_pos, "\xe2\x94\x80", 3 ); /* ─ */
         i_pos += 3;
     }
-    sz_div[i_pos++] = ' ';
-    sz_div[i_pos++] = ' ';
-    sz_div[i_pos++] = '\n';
     sz_div[i_pos] = '\0';
-    HudAppendSeg( p_b, sz_div, HUD_COL_MUTED, false );
+    HudAppendSeg( p_b, sz_div, HUD_COL_BORDER, false );
+    HudNewline( p_b );
 }
 
 static void HudKVRow( hud_builder_t *p_b, const char *psz_key,
                       const char *psz_val, int i_val_color, bool b_val_bold )
 {
-    char sz_left[32];
-    snprintf( sz_left, sizeof( sz_left ), "  %-8s ", psz_key );
+    char sz_left[24];
+    snprintf( sz_left, sizeof( sz_left ), "%-8s ", psz_key );
     HudAppendSeg( p_b, sz_left, HUD_COL_LABEL, false );
     HudAppendSeg( p_b, psz_val, i_val_color, b_val_bold );
-    HudPadTo( p_b, Utf8CharLen( sz_left ) + Utf8CharLen( psz_val ), true );
+    HudNewline( p_b );
 }
 
 /*****************************************************************************
@@ -988,26 +1088,27 @@ static int StateColor( int i_state )
 static text_segment_t *BuildHudSegments( const filter_sys_t *p_sys,
                                          const stats_snapshot_t *p_snap,
                                          bool b_compact,
-                                         const hud_style_cfg_t *p_cfg )
+                                         const hud_style_cfg_t *p_cfg,
+                                         int *pi_out_cols,
+                                         int *pi_out_rows )
 {
     hud_builder_t b;
     memset( &b, 0, sizeof( b ) );
     b.cfg = *p_cfg;
-    b.i_box_cols = b_compact ? 54 : 50;
+    b.i_box_cols = b_compact ? 50 : 46;
 
     if( !p_snap->b_has_input || !p_snap->b_has_stats )
     {
-        b.i_box_cols = 34;
-        HudBlankRow( &b, true );
-        HudAppendSeg( &b, "  STREAM STATS", HUD_COL_TITLE, true );
-        HudPadTo( &b, 14, true );
-        HudAppendSeg( &b, "  Waiting for media...", HUD_COL_LABEL, false );
-        HudPadTo( &b, 22, true );
+        b.i_box_cols = 26;
+        HudAppendSeg( &b, "STREAM STATS", HUD_COL_TITLE, true );
+        HudNewline( &b );
+        HudAppendSeg( &b, "Waiting for media...", HUD_COL_LABEL, false );
+        HudNewline( &b );
         char sz_hint[64];
-        snprintf( sz_hint, sizeof( sz_hint ), "  %s to hide", p_sys->sz_toggle_label );
+        snprintf( sz_hint, sizeof( sz_hint ), "%s to hide", p_sys->sz_toggle_label );
         HudAppendSeg( &b, sz_hint, HUD_COL_MUTED, false );
-        HudPadTo( &b, Utf8CharLen( sz_hint ), true );
-        HudBlankRow( &b, false );
+        *pi_out_cols = b.i_box_cols;
+        *pi_out_rows = b.i_rows + 1;
         return b.p_head;
     }
 
@@ -1049,9 +1150,9 @@ static text_segment_t *BuildHudSegments( const filter_sys_t *p_sys,
     if( b_compact )
     {
         char sz_dot[32];
-        snprintf( sz_dot, sizeof( sz_dot ), "  \xe2\x97\x8f %s  ", StateLabel( p_snap->i_state ) );
+        snprintf( sz_dot, sizeof( sz_dot ), "\xe2\x97\x8f %s  ", StateLabel( p_snap->i_state ) );
         char sz_spd[28];
-        snprintf( sz_spd, sizeof( sz_spd ), "%-10s ", sz_short_cur );
+        snprintf( sz_spd, sizeof( sz_spd ), "%s  ", sz_short_cur );
         char sz_meta[48];
         if( p_snap->b_has_video )
             snprintf( sz_meta, sizeof( sz_meta ), "  %ux%u@%.0f  ",
@@ -1061,42 +1162,38 @@ static text_segment_t *BuildHudSegments( const filter_sys_t *p_sys,
         char sz_loss[24];
         snprintf( sz_loss, sizeof( sz_loss ), "%" PRId64 " lost", p_snap->i_lost_pictures );
 
-        /* Keep exact bar width */
         size_t i_cols = Utf8CharLen( sz_dot ) + Utf8CharLen( sz_spd ) +
-                        SPEED_HISTORY_LEN + Utf8CharLen( sz_meta ) + Utf8CharLen( sz_loss ) + 2;
+                        SPEED_HISTORY_LEN + Utf8CharLen( sz_meta ) + Utf8CharLen( sz_loss );
         b.i_box_cols = (int)i_cols;
-        if( b.i_box_cols < 46 )
-            b.i_box_cols = 46;
 
         HudAppendSeg( &b, sz_dot, StateColor( p_snap->i_state ), true );
         HudAppendSeg( &b, sz_spd, HUD_COL_GREEN, true );
         HudAppendSeg( &b, sz_spark, HUD_COL_TITLE, false );
         HudAppendSeg( &b, sz_meta, p_cfg->i_fg_color, false );
         HudAppendSeg( &b, sz_loss, i_drop_col, false );
-        HudPadTo( &b, i_cols - 2, false );
+
+        *pi_out_cols = b.i_box_cols;
+        *pi_out_rows = 1;
         return b.p_head;
     }
 
-    /* Full sleek card */
-    HudBlankRow( &b, true );
-
-    /* Header line: STREAM STATS [HTTP]        ● PLAY */
+    /* Full glass card (no trailing-space hacks; real YUVA rounded card behind) */
     char sz_hdr_l[48];
-    snprintf( sz_hdr_l, sizeof( sz_hdr_l ), "  STREAM STATS%s", sz_badge );
+    snprintf( sz_hdr_l, sizeof( sz_hdr_l ), "STREAM STATS%s", sz_badge );
     char sz_hdr_r[32];
-    snprintf( sz_hdr_r, sizeof( sz_hdr_r ), "\xe2\x97\x8f %s  ", StateLabel( p_snap->i_state ) );
+    snprintf( sz_hdr_r, sizeof( sz_hdr_r ), "\xe2\x97\x8f %s", StateLabel( p_snap->i_state ) );
     HudAppendSeg( &b, sz_hdr_l, HUD_COL_TITLE, true );
     int i_gap = b.i_box_cols - (int)Utf8CharLen( sz_hdr_l ) - (int)Utf8CharLen( sz_hdr_r );
-    if( i_gap < 1 )
-        i_gap = 1;
-    char sz_gap[48];
+    if( i_gap < 2 )
+        i_gap = 2;
     if( i_gap > 44 )
         i_gap = 44;
+    char sz_gap[48];
     memset( sz_gap, ' ', (size_t)i_gap );
     sz_gap[i_gap] = '\0';
     HudAppendSeg( &b, sz_gap, p_cfg->i_fg_color, false );
     HudAppendSeg( &b, sz_hdr_r, StateColor( p_snap->i_state ), true );
-    HudAppendSeg( &b, "\n", p_cfg->i_fg_color, false );
+    HudNewline( &b );
 
     HudDividerRow( &b );
 
@@ -1104,13 +1201,12 @@ static text_segment_t *BuildHudSegments( const filter_sys_t *p_sys,
     HudKVRow( &b, "Speed", sz_net_rate,
               p_sys->f_cur_mbps > 0.05 ? HUD_COL_GREEN : p_cfg->i_fg_color, true );
 
-    char sz_trend_lbl[] = "  Trend    ";
-    HudAppendSeg( &b, sz_trend_lbl, HUD_COL_LABEL, false );
+    HudAppendSeg( &b, "Trend    ", HUD_COL_LABEL, false );
     HudAppendSeg( &b, sz_spark, HUD_COL_TITLE, false );
-    HudPadTo( &b, Utf8CharLen( sz_trend_lbl ) + SPEED_HISTORY_LEN, true );
+    HudNewline( &b );
 
     char sz_line[96];
-    snprintf( sz_line, sizeof( sz_line ), "%s / %s  (%s)", sz_avg, sz_peak, sz_total );
+    snprintf( sz_line, sizeof( sz_line ), "%s / %s (%s)", sz_avg, sz_peak, sz_total );
     HudKVRow( &b, "Avg/Pk", sz_line, p_cfg->i_fg_color, false );
 
     snprintf( sz_line, sizeof( sz_line ), "In %s \xc2\xb7 Dmx %s", sz_vlc_in, sz_dmx );
@@ -1154,23 +1250,23 @@ static text_segment_t *BuildHudSegments( const filter_sys_t *p_sys,
 
     /* Source + time */
     char sz_host_short[34];
-    TruncateAscii( sz_host_short, sizeof( sz_host_short ), p_snap->sz_host, 20 );
+    TruncateAscii( sz_host_short, sizeof( sz_host_short ), p_snap->sz_host, 18 );
     snprintf( sz_line, sizeof( sz_line ), "%s \xc2\xb7 %s/%s", sz_host_short, sz_cur_t, sz_len_t );
     HudKVRow( &b, "Source", sz_line, HUD_COL_LABEL, false );
 
     HudDividerRow( &b );
 
-    /* Subtle shortcut footer */
+    /* Subtle shortcut footer (last row, no trailing newline) */
     char sz_footer[96];
-    snprintf( sz_footer, sizeof( sz_footer ), "  %s Hide \xc2\xb7 %s Pos \xc2\xb7 %s Mode",
+    snprintf( sz_footer, sizeof( sz_footer ), "%s Hide \xc2\xb7 %s Pos \xc2\xb7 %s Mode",
               p_sys->sz_toggle_label, p_sys->sz_pos_label, p_sys->sz_mode_label );
-    if( Utf8CharLen( sz_footer ) > (size_t)( b.i_box_cols - 2 ) )
-        snprintf( sz_footer, sizeof( sz_footer ), "  %s Hide \xc2\xb7 P Pos \xc2\xb7 M Mode",
+    if( Utf8CharLen( sz_footer ) > (size_t)b.i_box_cols )
+        snprintf( sz_footer, sizeof( sz_footer ), "%s Hide \xc2\xb7 Pos \xc2\xb7 Mode",
                   p_sys->sz_toggle_label );
     HudAppendSeg( &b, sz_footer, HUD_COL_MUTED, false );
-    HudPadTo( &b, Utf8CharLen( sz_footer ), true );
 
-    HudBlankRow( &b, false );
+    *pi_out_cols = b.i_box_cols;
+    *pi_out_rows = b.i_rows + 1;
     return b.p_head;
 }
 
@@ -1243,16 +1339,33 @@ static subpicture_t *SubSource( filter_t *p_filter, vlc_tick_t date )
     ReadSnapshot( p_filter, &snap );
     UpdateSpeedTracking( p_sys, &snap, i_now_us );
 
+    int i_ref_w = ( snap.i_width > 0 && snap.i_height > 0 ) ? (int)snap.i_width : 0;
+    int i_ref_h = ( snap.i_width > 0 && snap.i_height > 0 ) ? (int)snap.i_height : 0;
+    int i_calc_h = i_ref_h > 0 ? i_ref_h : 1080;
+
+    int i_font_px;
+    if( p_sys->i_font_size > 0 )
+        i_font_px = p_sys->i_font_size;
+    else
+        i_font_px = (int)lround( (double)i_calc_h * (double)p_sys->f_rel_size / 100.0 );
+    if( i_font_px < 12 )
+        i_font_px = 12;
+    if( i_font_px > 72 )
+        i_font_px = 72;
+
     hud_style_cfg_t style_cfg = {
         .i_fg_color   = p_sys->i_fg_color,
         .i_bg_color   = p_sys->i_bg_color,
         .i_bg_opacity = p_sys->i_bg_opacity,
-        .i_font_size  = p_sys->i_font_size,
-        .f_rel_size   = p_sys->f_rel_size,
+        .i_font_px    = i_font_px,
     };
-    text_segment_t *p_text = BuildHudSegments( p_sys, &snap, b_compact, &style_cfg );
+    int i_cols = 0, i_rows = 0;
+    text_segment_t *p_text = BuildHudSegments( p_sys, &snap, b_compact, &style_cfg,
+                                               &i_cols, &i_rows );
 
-    int i_margin         = p_sys->i_margin;
+    int i_margin_cfg     = p_sys->i_margin;
+    int i_bg_color       = p_sys->i_bg_color;
+    uint8_t i_bg_opacity = p_sys->i_bg_opacity;
     vlc_tick_t i_hold_us = p_sys->i_refresh_us * 4;
     if( i_hold_us < 2000000 )
         i_hold_us = 2000000;
@@ -1274,23 +1387,76 @@ static subpicture_t *SubSource( filter_t *p_filter, vlc_tick_t date )
     fmt.i_sar_num = 1;
     fmt.i_sar_den = 1;
 
-    subpicture_region_t *p_region = subpicture_region_New( &fmt );
-    if( !p_region )
+    subpicture_region_t *p_fg = subpicture_region_New( &fmt );
+    if( !p_fg )
     {
         text_segment_ChainDelete( p_text );
         subpicture_Delete( p_spu );
         return NULL;
     }
 
-    p_region->p_text       = p_text;
-    p_region->i_align      = PositionToAlign( i_pos );
-    p_region->i_text_align = SUBPICTURE_ALIGN_LEFT;
-    p_region->i_x          = i_margin;
-    p_region->i_y          = i_margin;
-    p_region->i_alpha      = 255;
-    p_region->b_noregionbg = true;
+    /* Geometry scaled identically for 720p, 1080p, 1440p, and 4K */
+    int i_pad_x   = (int)lround( (double)i_font_px * 0.85 );
+    int i_pad_y   = (int)lround( (double)i_font_px * ( b_compact ? 0.45 : 0.62 ) );
+    int i_char_w  = (int)ceil( (double)i_font_px * 0.55 );
+    int i_line_h  = (int)ceil( (double)i_font_px * 1.07 );
+    int i_accent  = ( i_font_px >= 28 ) ? 3 : 2;
+    int i_radius  = (int)lround( (double)i_font_px * ( b_compact ? 0.48 : 0.50 ) );
+    if( i_pad_x < 10 ) i_pad_x = 10;
+    if( i_pad_y < 8 )  i_pad_y = 8;
 
-    p_spu->p_region                  = p_region;
+    int i_card_w  = i_cols * i_char_w + i_pad_x * 2;
+    int i_card_h  = i_rows * i_line_h + i_pad_y * 2 + ( b_compact ? 0 : i_accent );
+    int i_margin  = ( i_ref_h > 0 )
+                    ? (int)lround( (double)i_margin_cfg * (double)i_ref_h / 1080.0 )
+                    : i_margin_cfg;
+
+    int i_card_x = i_margin;
+    int i_card_y = i_margin;
+    if( i_ref_w > 0 && i_ref_h > 0 )
+    {
+        if( i_pos == 1 || i_pos == 2 )
+            i_card_x = i_ref_w - i_margin - i_card_w;
+        if( i_pos == 2 || i_pos == 3 )
+            i_card_y = i_ref_h - i_margin - i_card_h;
+        if( i_card_x < 0 ) i_card_x = 0;
+        if( i_card_y < 0 ) i_card_y = 0;
+    }
+
+    p_fg->p_text       = p_text;
+    p_fg->i_align      = ( i_ref_w > 0 && i_ref_h > 0 )
+                         ? ( SUBPICTURE_ALIGN_TOP | SUBPICTURE_ALIGN_LEFT )
+                         : PositionToAlign( i_pos );
+    p_fg->i_text_align = SUBPICTURE_ALIGN_LEFT;
+    p_fg->i_x          = i_card_x + i_pad_x;
+    p_fg->i_y          = i_card_y + i_pad_y + ( b_compact ? 0 : i_accent );
+    p_fg->i_alpha      = 255;
+    p_fg->b_noregionbg = true;
+
+    subpicture_region_t *p_bg = NULL;
+    if( i_bg_opacity > 0 )
+    {
+        uint32_t i_accent_col = StateColor( snap.b_has_input ? snap.i_state : PLAYING_S );
+        uint8_t i_bd_alpha = (uint8_t)( i_bg_opacity > 215 ? 235 : i_bg_opacity + 20 );
+        p_bg = CreateCardRegion( i_card_w, i_card_h, i_radius,
+                                 (uint32_t)( i_bg_color & 0xFFFFFF ), i_bg_opacity,
+                                 HUD_COL_BORDER, i_bd_alpha,
+                                 i_accent_col, b_compact ? 0 : i_accent );
+    }
+
+    if( p_bg )
+    {
+        p_bg->i_align = p_fg->i_align;
+        p_bg->i_x     = i_card_x;
+        p_bg->i_y     = i_card_y;
+        p_bg->p_next  = p_fg;
+        p_spu->p_region = p_bg;
+    }
+    else
+    {
+        p_spu->p_region = p_fg;
+    }
+
     p_spu->i_start                   = date;
     p_spu->i_stop                    = date + i_hold_us;
     p_spu->b_ephemer                 = true;
@@ -1298,11 +1464,8 @@ static subpicture_t *SubSource( filter_t *p_filter, vlc_tick_t date )
     p_spu->b_absolute                = false;
     p_spu->b_subtitle                = false;
     p_spu->i_alpha                   = 255;
-    /* Note: p_snap is read inside the lock, so snap.i_width/i_height are local copies. */
-    int i_orig_w = ( snap.i_width > 0 && snap.i_height > 0 ) ? (int)snap.i_width : 0;
-    int i_orig_h = ( snap.i_width > 0 && snap.i_height > 0 ) ? (int)snap.i_height : 0;
-    p_spu->i_original_picture_width  = i_orig_w;
-    p_spu->i_original_picture_height = i_orig_h;
+    p_spu->i_original_picture_width  = i_ref_w;
+    p_spu->i_original_picture_height = i_ref_h;
 
     return p_spu;
 }

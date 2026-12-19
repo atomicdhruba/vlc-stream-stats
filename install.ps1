@@ -107,8 +107,11 @@ if (Test-Path $vlcrc) {
     }
     Set-VlcrcOption $lines "sub-source" $subVal "core"
     Set-VlcrcOption $lines "key-play-bookmark3" "" "core"
+    Set-VlcrcOption $lines "key-set-bookmark3" "" "core"
     Set-VlcrcOption $lines "stream-stats-key" "F3" "stream_stats"
     Set-VlcrcOption $lines "stream-stats-alt-key" "Ctrl+Alt+d" "stream_stats"
+    Set-VlcrcOption $lines "stream-stats-pos-key" "Ctrl+F3" "stream_stats"
+    Set-VlcrcOption $lines "stream-stats-mode-key" "Shift+F3" "stream_stats"
 
     [System.IO.File]::WriteAllLines($vlcrc, $lines, $utf8NoBom)
 } else {
@@ -116,21 +119,24 @@ if (Test-Path $vlcrc) {
         "[core]",
         "sub-source=stream_stats",
         "key-play-bookmark3=",
+        "key-set-bookmark3=",
         "",
         "[stream_stats]",
         "stream-stats-key=F3",
-        "stream-stats-alt-key=Ctrl+Alt+d"
+        "stream-stats-alt-key=Ctrl+Alt+d",
+        "stream-stats-pos-key=Ctrl+F3",
+        "stream-stats-mode-key=Shift+F3"
     )
     [System.IO.File]::WriteAllLines($vlcrc, $init, $utf8NoBom)
 }
 
-Write-Host "[OK] Enabled stream_stats and bound F3 in $vlcrc" -ForegroundColor Green
+Write-Host "[OK] Enabled stream_stats and bound F3 / Ctrl+F3 / Shift+F3 in $vlcrc" -ForegroundColor Green
 Write-Host ""
 Write-Host "Installation complete!" -ForegroundColor Cyan
 Write-Host "Open VLC normally and play any stream/video:"
-Write-Host "  F3          -> Toggle overlay ON / OFF  (backup: Ctrl+Alt+D)"
-Write-Host "  Ctrl+Alt+P  -> Cycle corner (TL / TR / BR / BL)"
-Write-Host "  Ctrl+Alt+M  -> Toggle Full / Compact mode"
+Write-Host "  F3        -> Toggle overlay ON / OFF  (backup: Ctrl+Alt+D)"
+Write-Host "  Ctrl+F3   -> Cycle corner (TL / TR / BR / BL)"
+Write-Host "  Shift+F3  -> Toggle Full / Compact mode"
 Write-Host ""
 Write-Host "Tip: Customize shortcuts, colors, opacity, and font size in:"
 Write-Host "  VLC -> Tools -> Preferences -> All -> Video -> Subtitles / OSD -> Stream Stats"
